@@ -1,9 +1,10 @@
 
 apiVersion: apps/v1
-kind: deployement
+kind: Deployment
 
 metadata:
   name: app-api
+  namespace: application-ns
 
 spec:
   replicas: 1
@@ -13,13 +14,15 @@ spec:
   
   template:
     metadata:
-      labels: app-api
+      labels:
+        app: app-api
     spec:
       containers:
         - name: app-api
           image: yakazdao/app-api:1.1
           ports:
-            containersPort: 8000
+            - protocol: TCP
+              containerPort: 8000
             
           env:
           - name: OTEL_SERVICE_NAME
@@ -39,6 +42,3 @@ spec:
 
           - name: OTEL_LOGS_EXPORTER
             value: "none"
-            
-
-

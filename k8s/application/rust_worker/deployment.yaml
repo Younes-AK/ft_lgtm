@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: rust-worker
+  namespace: application-ns
+
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rust-worker
+
+  template:
+    metadata:
+      labels: 
+        app: rust-worker
+        
+    spec:
+      containers:
+        - name: rust-worker
+          image: yakazdao/rust-worker:1.0
+          ports:
+            - protocol: TCP
+              containerPort: 8002
+          
+          env:
+          - name: OTEL_SERVICE_NAME
+            value: "rust_worker"
+
+          - name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: "http://otel-collector.observability.svc.cluster.local:4317"
+
+          - name: OTEL_EXPORTER_OTLP_PROTOCOL
+            value: "grpc"
+
+          - name: OTEL_TRACES_EXPORTER
+            value: "otlp"
+
+          - name: OTEL_METRICS_EXPORTER
+            value: "otlp"
+
+          - name: OTEL_LOGS_EXPORTER
+            value: "none"
+

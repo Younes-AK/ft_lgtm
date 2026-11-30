@@ -1,0 +1,68 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: ipfs
+  namespace: application-ns
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: ipfs
+
+  template:
+    metadata:
+      labels:
+        app: ipfs
+
+    spec:
+      containers:
+        - name: ipfs
+          image: yakazdao/ipfs-node:1.0
+
+          ports:
+            - name: swarm-tcp
+              containerPort: 4001
+              protocol: TCP
+
+            - name: swarm-udp
+              containerPort: 4001
+              protocol: UDP
+
+            - name: api
+              containerPort: 5001
+              protocol: TCP
+
+            - name: gateway
+              containerPort: 8080
+              protocol: TCP
+
+          volumeMounts:
+            - name: ipfs-data
+              mountPath: /data/ipfs
+
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: "ipfs"
+
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "http://otel-collector.observability.svc.cluster.local:4317"
+
+            - name: OTEL_EXPORTER_OTLP_PROTOCOL
+              value: "grpc"
+
+            - name: OTEL_TRACES_EXPORTER
+              value: "otlp"
+
+            - name: OTEL_METRICS_EXPORTER
+              value: "otlp"
+
+            - name: OTEL_LOGS_EXPORTER
+              value: "none"
+
+      volumes:
+        - name: ipfs-data
+          persistentVolumeClaim:
+            claimName: ipfs-pvc

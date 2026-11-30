@@ -1,0 +1,45 @@
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: python-worker
+  namespace: application-ns
+
+spec:
+  replicas: 1
+
+  selector:
+    matchLabels:
+      app: python-worker
+
+  template:
+    metadata:
+      labels: 
+        app: python-worker
+    spec:
+      containers:
+        - name: python-worker
+          image: yakazdao/python-worker:1.0
+          ports:
+              - protocol: TCP
+                containerPort: 8001
+          
+          env:
+          - name: OTEL_SERVICE_NAME
+            value: "python_worker"
+
+          - name: OTEL_EXPORTER_OTLP_ENDPOINT
+            value: "http://otel-collector.observability.svc.cluster.local:4317"
+
+          - name: OTEL_EXPORTER_OTLP_PROTOCOL
+            value: "grpc"
+
+          - name: OTEL_TRACES_EXPORTER
+            value: "otlp"
+
+          - name: OTEL_METRICS_EXPORTER
+            value: "otlp"
+
+          - name: OTEL_LOGS_EXPORTER
+            value: "none"
+

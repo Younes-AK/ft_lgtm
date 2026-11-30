@@ -1,0 +1,18 @@
+
+apiVersion: v1 
+kind: Service
+
+metadata:
+  name: python-worker-sv
+  namespace: application-ns
+
+spec:
+  selector:
+    app: python-worker
+  
+  ports:
+    - protocol: TCP 
+      port: 8001
+      targetPort: 8001
+
+  type: ClusterIP
