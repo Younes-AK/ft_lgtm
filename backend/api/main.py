@@ -1,16 +1,55 @@
 
+import logging
 import os
+import time
 import uuid
 import httpx
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
+from opentelemetry import metrics, trace
+from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+from opentelemetry.sdk.resources import Resource
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.trace import Status, StatusCode
 
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s level=%(levelname)s service=app-api logger=%(name)s %(message)s",
+)
+logger = logging.getLogger("app-api")
 app = FastAPI()
 
+resource = Resource.create({"service.name": os.getenv("OTEL_SERVICE_NAME", "app-api")})
+tracer_provider = TracerProvider(resource=resource)
+tracer_provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter()))
+trace.set_tracer_provider(tracer_provider)
+
+
+def current_trace_id():
+    context = trace.get_current_span().get_span_context()
+    return format(context.trace_id, "032x") if context.is_valid else ""
+
+metric_reader = PeriodicExportingMetricReader(OTLPMetricExporter())
+metrics.set_meter_provider(MeterProvider(resource=resource, metric_readers=[metric_reader]))
+tracer = trace.get_tracer("app-api")
+meter = metrics.get_meter("app-api")
+execution_total = meter.create_counter("code_execution_total", unit="1")
+execution_duration = meter.create_histogram("code_execution_duration", unit="ms")
+execution_errors = meter.create_counter("code_execution_errors_total", unit="1")
+
+FastAPIInstrumentor.instrument_app(app)
+HTTPXClientInstrumentor().instrument()
+
 # Execution workers
-PY_WORKER_URL = "http://python_worker:8001/py_execute"
-RUST_WORKER_URL = "http://rust_worker:8001/rust_execute"
+PY_WORKER_URL = "http://python-worker-sv:8001/py_execute"
+RUST_WORKER_URL = "http://rust-worker-sv:8002/rust_execute"
 
 # IPFS Kubo
 IPFS_API_URL = "http://ipfs:5001/api/v0"
@@ -19,7 +58,7 @@ IPFS_GATEWAY_URL = "http://ipfs:8080/ipfs"
 # Public URL of your application
 PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:5173").rstrip("/")
 
-# Temporary storage (replace with PostgreSQL)
+#shared code storage
 shared_codes = {}
 
 
@@ -34,9 +73,20 @@ class ShareRequest(BaseModel):
     title: str = Field(default="Untitled", max_length=100)
 
 
-# -------------------------
+# --------------
+# Healtch Check endpoit
+#---------------
+
+@app.get("/healtcheck")
+async def health():
+    return {
+        "status" : "ok",
+        "title" : "healtcheck"
+    }
+
+# ---------------
 # CODE EXECUTION
-# -------------------------
+# -----------
 
 @app.post("/run")
 async def run_code(request: CodeRequest):
@@ -53,40 +103,54 @@ async def run_code(request: CodeRequest):
             detail="Unsupported language"
         )
 
-    try:
-        async with httpx.AsyncClient(timeout=60) as client:
+    started = time.perf_counter()
+    status = "error"
+    with tracer.start_as_current_span("code_execution") as span:
+        span.set_attribute("code.language", request.language)
+        try:
+            async with httpx.AsyncClient(timeout=60) as client:
+                response = await client.post(worker_url, json={"code": request.code})
+                response.raise_for_status()
+                result = response.json()
 
-            response = await client.post(
-                worker_url,
-                json={"code": request.code}
+            status = "error" if result.get("success") is False else "success"
+            span.set_attribute("code.status", status)
+            if status == "error":
+                span.set_status(Status(StatusCode.ERROR, "worker execution failed"))
+            logger.info(
+                "trace_id=%s execution finished language=%s status=%s",
+                current_trace_id(),
+                request.language,
+                status,
             )
+            return result
 
-            response.raise_for_status()
+        except httpx.TimeoutException as error:
+            span.record_exception(error)
+            span.set_status(Status(StatusCode.ERROR, "worker timeout"))
+            raise HTTPException(status_code=504, detail="Worker request timed out")
 
-            return response.json()
+        except httpx.HTTPStatusError as error:
+            span.record_exception(error)
+            span.set_status(Status(StatusCode.ERROR, "worker returned an error"))
+            raise HTTPException(status_code=502, detail="Worker returned an error")
 
-    except httpx.TimeoutException:
-        raise HTTPException(
-            status_code=504,
-            detail="Worker request timed out"
-        )
+        except httpx.RequestError as error:
+            span.record_exception(error)
+            span.set_status(Status(StatusCode.ERROR, "worker unavailable"))
+            raise HTTPException(status_code=503, detail="Worker is unavailable")
 
-    except httpx.HTTPStatusError:
-        raise HTTPException(
-            status_code=502,
-            detail="Worker returned an error"
-        )
-
-    except httpx.RequestError:
-        raise HTTPException(
-            status_code=503,
-            detail="Worker is unavailable"
-        )
+        finally:
+            attributes = {"language": request.language, "status": status}
+            execution_total.add(1, attributes)
+            execution_duration.record((time.perf_counter() - started) * 1000, attributes)
+            if status == "error":
+                execution_errors.add(1, attributes)
 
 
-# -------------------------
+# -----------------
 # SHARE CODE THROUGH IPFS
-# -------------------------
+# ---------------
 
 @app.post("/share")
 async def share_code(request: ShareRequest):
@@ -154,9 +218,9 @@ async def share_code(request: ShareRequest):
         )
 
 
-# -------------------------
+# -----------------
 # RETRIEVE SHARED CODE
-# -------------------------
+# -----------------
 
 @app.get("/share/{share_id}")
 async def get_shared_code(share_id: str):

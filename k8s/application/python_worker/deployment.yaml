@@ -19,17 +19,21 @@ spec:
     spec:
       containers:
         - name: python-worker
-          image: yakazdao/python-worker:1.0
+          image: yakazdao/python-worker:1.1
+          imagePullPolicy: Always
           ports:
               - protocol: TCP
                 containerPort: 8001
           
           env:
           - name: OTEL_SERVICE_NAME
-            value: "python_worker"
+            value: "python-worker"
 
           - name: OTEL_EXPORTER_OTLP_ENDPOINT
-            value: "http://otel-collector.observability.svc.cluster.local:4317"
+            value: "http://otel-collector.observability-ns.svc.cluster.local:4317"
+
+          - name: OTEL_EXPORTER_OTLP_INSECURE
+            value: "true"
 
           - name: OTEL_EXPORTER_OTLP_PROTOCOL
             value: "grpc"

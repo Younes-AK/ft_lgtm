@@ -19,7 +19,8 @@ spec:
     spec:
       containers:
         - name: app-api
-          image: yakazdao/app-api:1.1
+          image: yakazdao/app-api:1.5
+          imagePullPolicy: Always
           ports:
             - protocol: TCP
               containerPort: 8000
@@ -29,7 +30,10 @@ spec:
             value: "app-api"
 
           - name: OTEL_EXPORTER_OTLP_ENDPOINT
-            value: "http://otel-collector.observability.svc.cluster.local:4317"
+            value: "http://otel-collector.observability-ns.svc.cluster.local:4317"
+
+          - name: OTEL_EXPORTER_OTLP_INSECURE
+            value: "true"
 
           - name: OTEL_EXPORTER_OTLP_PROTOCOL
             value: "grpc"

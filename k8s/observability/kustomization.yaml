@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - alloy/alloy.yaml
+  - collector/collector.yaml
+  - grafana/grafana.yaml
+  - kube-state-metrics/kube-state-metrics.yaml
+  - loki/loki.yaml
+  - mimir/mimir.yaml
+  - tempo/tempo.yaml
+configMapGenerator:
+  - name: grafana-dashboards
+    namespace: observability-ns
+    files:
+      - application.json=grafana/dashboards/application.json
+      - infrastructure.json=grafana/dashboards/infrastructure.json
+generatorOptions:
+  disableNameSuffixHash: true

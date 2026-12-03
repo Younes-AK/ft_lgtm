@@ -1,0 +1,180 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alloy-config
+  namespace: observability-ns
+data:
+  config.alloy: |
+    loki.source.file "application_pods" {
+      targets = [
+        { "__path__" = "/var/log/pods/application-ns_app-api-*_*/*/*.log", "service" = "app-api", "namespace" = "application-ns" },
+        { "__path__" = "/var/log/pods/application-ns_python-worker-*_*/*/*.log", "service" = "python-worker", "namespace" = "application-ns" },
+        { "__path__" = "/var/log/pods/application-ns_rust-worker-*_*/*/*.log", "service" = "rust-worker", "namespace" = "application-ns" },
+        { "__path__" = "/var/log/pods/application-ns_frontend-*_*/*/*.log", "service" = "frontend", "namespace" = "application-ns" },
+        { "__path__" = "/var/log/pods/application-ns_ipfs-*_*/*/*.log", "service" = "ipfs", "namespace" = "application-ns" },
+      ]
+      forward_to = [loki.process.cri.receiver]
+      file_match {
+        enabled = true
+        sync_period = "10s"
+      }
+    }
+
+    loki.process "cri" {
+      stage.cri { }
+      forward_to = [loki.write.local.receiver]
+    }
+
+    loki.write "local" {
+      endpoint {
+        url = "http://loki.observability-ns.svc.cluster.local:3100/loki/api/v1/push"
+      }
+    }
+
+    prometheus.exporter.unix "node" {
+      procfs_path = "/host/proc"
+      sysfs_path = "/host/sys"
+      rootfs_path = "/host/rootfs"
+      set_collectors = ["cpu", "diskstats", "filesystem", "loadavg", "meminfo", "netdev", "stat", "time", "vmstat"]
+    }
+
+    prometheus.scrape "node" {
+      targets = prometheus.exporter.unix.node.targets
+      forward_to = [prometheus.remote_write.mimir.receiver]
+    }
+
+    prometheus.scrape "kubelet_cadvisor" {
+      targets = [{
+        "__address__" = sys.env("HOST_IP") + ":10250",
+        "node" = sys.env("NODE_NAME"),
+      }]
+      scheme = "https"
+      metrics_path = "/metrics/cadvisor"
+      bearer_token_file = "/var/run/secrets/kubernetes.io/serviceaccount/token"
+      tls_config {
+        insecure_skip_verify = true
+      }
+      forward_to = [prometheus.remote_write.mimir.receiver]
+    }
+
+    prometheus.remote_write "mimir" {
+      endpoint {
+        url = "http://mimir.observability-ns.svc.cluster.local:9009/api/v1/push"
+      }
+    }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: alloy
+  namespace: observability-ns
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: observability-alloy-kubelet-metrics
+rules:
+  - apiGroups: [""]
+    resources: ["nodes/metrics"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: observability-alloy-kubelet-metrics
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: observability-alloy-kubelet-metrics
+subjects:
+  - kind: ServiceAccount
+    name: alloy
+    namespace: observability-ns
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: alloy
+  namespace: observability-ns
+spec:
+  selector:
+    matchLabels:
+      app: alloy
+  template:
+    metadata:
+      labels:
+        app: alloy
+    spec:
+      serviceAccountName: alloy
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+        - name: alloy
+          image: grafana/alloy:v1.22.0
+          args:
+            - run
+            - /etc/alloy/config.alloy
+            - --server.http.listen-addr=127.0.0.1:12345
+            - --storage.path=/var/lib/alloy/data
+          env:
+            - name: HOST_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          securityContext:
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/alloy
+              readOnly: true
+            - name: data
+              mountPath: /var/lib/alloy/data
+            - name: pod-logs
+              mountPath: /var/log/pods
+              readOnly: true
+            - name: host-root
+              mountPath: /host/rootfs
+              readOnly: true
+            - name: host-proc
+              mountPath: /host/proc
+              readOnly: true
+            - name: host-sys
+              mountPath: /host/sys
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: alloy-config
+        - name: data
+          hostPath:
+            path: /var/lib/alloy
+            type: DirectoryOrCreate
+        - name: pod-logs
+          hostPath:
+            path: /var/log/pods
+            type: Directory
+        - name: host-root
+          hostPath:
+            path: /
+            type: Directory
+        - name: host-proc
+          hostPath:
+            path: /proc
+            type: Directory
+        - name: host-sys
+          hostPath:
+            path: /sys
+            type: Directory
