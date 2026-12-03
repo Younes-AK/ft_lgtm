@@ -3,6 +3,7 @@ import logging
 import os
 import time
 import uuid
+
 import httpx
 
 from fastapi import FastAPI, HTTPException
@@ -24,6 +25,9 @@ logging.basicConfig(
     format="%(asctime)s level=%(levelname)s service=app-api logger=%(name)s %(message)s",
 )
 logger = logging.getLogger("app-api")
+
+shared_codes = {}
+
 app = FastAPI()
 
 resource = Resource.create({"service.name": os.getenv("OTEL_SERVICE_NAME", "app-api")})
@@ -54,13 +58,6 @@ RUST_WORKER_URL = "http://rust-worker-sv:8002/rust_execute"
 # IPFS Kubo
 IPFS_API_URL = "http://ipfs:5001/api/v0"
 IPFS_GATEWAY_URL = "http://ipfs:8080/ipfs"
-
-# Public URL of your application
-PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "http://localhost:5173").rstrip("/")
-
-#shared code storage
-shared_codes = {}
-
 
 class CodeRequest(BaseModel):
     code: str = Field(min_length=1, max_length=50_000)
@@ -178,25 +175,33 @@ async def share_code(request: ShareRequest):
 
             response.raise_for_status()
 
-            ipfs_result = response.json()
-
-            cid = ipfs_result["Hash"]
+            try:
+                cid = response.json()["Hash"]
+            except (ValueError, KeyError, TypeError):
+                raise HTTPException(
+                    status_code=502,
+                    detail="IPFS returned an invalid upload response",
+                )
+            if not isinstance(cid, str) or not cid:
+                raise HTTPException(
+                    status_code=502,
+                    detail="IPFS returned an invalid upload response",
+                )
 
             # Generate application share ID
-            share_id = str(uuid.uuid4())
+            share_id = uuid.uuid4()
 
-            # Save metadata
-            shared_codes[share_id] = {
+            shared_codes[str(share_id)] = {
                 "cid": cid,
                 "language": request.language,
-                "title": request.title
+                "title": request.title,
             }
 
             return {
                 "success": True,
-                "share_id": share_id,
+                "share_id": str(share_id),
                 "cid": cid,
-                "share_url": f"{PUBLIC_BASE_URL}/share/{share_id}"
+                "share_url": f"https://ipfs.io/ipfs/{cid}",
             }
 
     except httpx.TimeoutException:
@@ -224,8 +229,12 @@ async def share_code(request: ShareRequest):
 
 @app.get("/share/{share_id}")
 async def get_shared_code(share_id: str):
+    try:
+        parsed_share_id = uuid.UUID(share_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Shared code not found")
 
-    share = shared_codes.get(share_id)
+    share = shared_codes.get(str(parsed_share_id))
 
     if not share:
         raise HTTPException(

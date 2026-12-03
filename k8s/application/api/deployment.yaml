@@ -46,3 +46,4 @@ spec:
 
           - name: OTEL_LOGS_EXPORTER
             value: "none"
+

@@ -25,7 +25,7 @@ export default function ShareDialog({ code, language, onClose, onLoad }: ShareDi
     setShareUrl('')
     try {
       const result = await shareCode({ code, language, title: title.trim() || 'Untitled' })
-      setShareUrl(`${window.location.origin}/share/${encodeURIComponent(result.share_id)}`)
+      setShareUrl(result.share_url)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not share this code.')
     } finally {
@@ -65,7 +65,7 @@ export default function ShareDialog({ code, language, onClose, onLoad }: ShareDi
         <header className="share-dialog-header">
           <div>
             <h2 id="share-title">Share code</h2>
-            <p>Save this code to IPFS or open a code someone shared with you.</p>
+            <p>Create an IPFS gateway link that recipients can open without this app.</p>
           </div>
           <button className="icon-button" onClick={onClose} aria-label="Close share dialog"><X size={18} /></button>
         </header>
@@ -78,7 +78,7 @@ export default function ShareDialog({ code, language, onClose, onLoad }: ShareDi
             {busy ? 'Working…' : 'Create share link'}
           </button>
           {shareUrl && <div className="share-link-row">
-            <input aria-label="Share link" readOnly value={shareUrl} onFocus={event => event.currentTarget.select()} />
+            <input aria-label="IPFS gateway link" readOnly value={shareUrl} onFocus={event => event.currentTarget.select()} />
             <button className="share-secondary copy-button" onClick={() => void copyLink()} aria-label="Copy share link">
               {copied ? <Check size={16} /> : <Copy size={16} />}{copied ? 'Copied' : 'Copy'}
             </button>
